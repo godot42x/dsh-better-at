@@ -1,0 +1,13 @@
+{
+  "meta": {
+    "title": "Better @ file completion",
+    "description": "Completes @file paths from the workspace's ripgrep index. Hidden paths can participate and .gitignore rules control noise; both switches have a settings page. Replaces the shipped local file-reference provider."
+  },
+  "settings": {
+    "title": "Better @",
+    "includeHiddenPaths": "Include dot files and folders",
+    "includeHiddenPathsHint": "Allow paths with a dot-prefixed segment (for example .agent/skills) in bare @ queries.",
+    "respectGitignore": "Respect .gitignore",
+    "respectGitignoreHint": "Apply .gitignore, .ignore, .git/info/exclude and global excludes when discovering candidates."
+  }
+}

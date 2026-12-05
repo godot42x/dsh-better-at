@@ -1,0 +1,13 @@
+{
+  "meta": {
+    "title": "更好的 @ 文件补全",
+    "description": "用工作区的 ripgrep 索引补全 @ 路径：隐藏目录可参与候选项，由 .gitignore 规则控制噪声；两个开关都有配置界面。替换 DSH 自带的本地 file-reference 提供方。"
+  },
+  "settings": {
+    "title": "更好的 @",
+    "includeHiddenPaths": "包含 dot 文件与目录",
+    "includeHiddenPathsHint": "允许裸 @ 查询命中含点号前缀段的路径（例如 .agent/skills）。",
+    "respectGitignore": "遵循 .gitignore",
+    "respectGitignoreHint": "发现候选项时应用 .gitignore、.ignore、.git/info/exclude 与全局排除规则。"
+  }
+}

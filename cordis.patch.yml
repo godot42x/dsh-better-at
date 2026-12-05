@@ -1,0 +1,28 @@
+# A patch may override an entry's fields by id, but cannot change its `name`
+# (name mismatch is skipped). Disable the shipped provider and insert ours.
+- id: file-reference-local
+  disabled: true
+
+- insert:
+    - id: better-at
+      name: 'dsh-better-at'
+      config:
+        maxResults: 40
+        includeHiddenPaths: true
+        respectGitignore: true
+        excludedPaths:
+          - .git
+          - node_modules
+          - dist
+          - build
+          - out
+          - coverage
+          - target
+          - .next
+          - .nuxt
+          - .turbo
+          - .venv
+          - __pycache__
+          - .pytest_cache
+          - .mypy_cache
+          - .gradle
