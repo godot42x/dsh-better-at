@@ -1,6 +1,6 @@
 {
   "name": "dsh-better-at",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Gitignore-aware @file completion with configurable hidden-path and ignore switches",
   "license": "MIT",
   "author": "godot42x",

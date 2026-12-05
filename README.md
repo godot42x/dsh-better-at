@@ -3,19 +3,22 @@
 Better `@` file completion for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 The shipped `@file` provider hides every path with a dot-prefixed segment (so
-`.agent/skills/...`, `.github/...`, `.dsh/...` never appear), ignores `.gitignore`
-entirely, and ranks candidates with a simple subsequence score. This bundle
-replaces that provider's `ctx.fileReferences` service with one that:
+`.agent/skills/...`, `.github/...`, `.dsh/...` never appear) and ignores
+`.gitignore` entirely. This bundle keeps **the shipped ranking rules verbatim**
+and changes only where candidates come from:
 
-- uses packaged ripgrep to enumerate the workspace under your hidden / ignore /
+- packaged ripgrep enumerates the workspace under your hidden / ignore /
   exclusion switches, so **dot directories participate and `.gitignore` controls
   the noise**;
-- ranks the full path set with a modified **fzf-v2 / nucleo** Smith-Waterman
-  scorer (affine gaps, word-boundary, camelCase, consecutive and first-character
-  bonuses), keeping subsequence and path-includes fuzzy discovery;
-- keeps directory drill-down, trailing-slash directory mentions, exclusion
-  rules, `maxResults` capping and the standard file-reference prompt section;
-- exposes both switches on a settings page.
+- the enumerated paths are ranked by `WorkspaceFileSearch.rankCandidates`
+  copied from `dsh-file-reference-local` (exact / prefix / substring /
+  subsequence scores, directory bonus, deterministic ties), so `@agents.md`
+  lists the current directory's file first, then other directories, with files
+  in the order you expect from stock DSH;
+- directory drill-down, trailing-slash directory mentions, exclusion rules,
+  `maxResults` capping and the standard file-reference prompt section are
+  unchanged;
+- both switches have a settings page.
 
 For example, with hidden paths enabled, `@visual-` offers
 `.agent/skills/visual-verification/` as its first candidate.
@@ -36,10 +39,10 @@ Requires DSH `>=0.2.2-rc.5 <0.3.0-0` (the patch targets that release's
 
 ## Behavior
 
-| Query kind | Source |
-| --- | --- |
-| bare `@query` | ripgrep enumeration (`--files`, `--hidden`, `--no-ignore`, `--glob=!...`) plus inferred ancestor directories, then fzf-style scoring |
-| `@` (empty) and `@a/b/` (directory-scoped) | `ctx.workspaceFiles.list` for live directory state, with the shipped hidden-entry and exclusion rules |
+| Query kind | Source | Ranking |
+| --- | --- | --- |
+| bare `@query` | ripgrep enumeration (`--files`, `--hidden`, `--no-ignore`, `--glob=!...`) plus inferred ancestor directories | shipped `rankCandidates` |
+| `@` (empty) and `@a/b/` (directory-scoped) | `ctx.workspaceFiles.list` for live directory state | shipped `rankCandidates` |
 
 One bounded enumeration is cached per agent; `tool/result` events mark it stale,
 just like the shipped provider's index. The first bare query of a session pays
@@ -61,18 +64,24 @@ Open **Plugins → Better @ file completion → Configure**, or edit the row's
 
 Turning `respectGitignore` off puts ignored paths (including local untracked
 artifacts) back into the candidate set. Turning `includeHiddenPaths` off restores
-the shipped "hide dot segments" behavior while keeping fuzzy ranking.
+the shipped "hide dot segments" behavior while keeping the same ranking.
+
+In a workspace that is not a Git repository and has no `.gitignore`, rg still
+respects an `.ignore` or `.rgignore` file. Adding one is the way to exclude
+scratch trees such as `temp_refs/` without changing plugin configuration.
 
 ## Verification
 
 Developed and checked against DSH `0.2.2-rc.5` in an isolated profile:
 
 - 19-query differential test against the shipped provider: empty / directory /
-  drill / exclusion queries identical; `@vsl` (subsequence) and `@.agent`
-  (path-includes) return the same candidate sets as the shipped index;
-  `visual` results are a superset of the shipped ones with no losses;
-- gitignore enforcement checked with a workspace containing ignored `Derived/`
-  and `Temp/` roots: no ignored paths leak while the switch is on;
+  drill / exclusion queries identical; subsequence queries such as `@vsl` and
+  path-includes queries such as `@.agent` keep working; `visual` results are a
+  superset of the shipped ones with no losses;
+- a 41k-file non-Git workspace: `@agents.md` lists the root file first and then
+  other directories' `AGENTS.md` files;
+- gitignore enforcement checked with ignored `Derived/` and `Temp/` roots: no
+  ignored paths leak while the switch is on;
 - both settings switches verified live through `settings/mutate` and through
   the Plugins UI, with a cold enumeration cache on each switch change.
 
@@ -86,10 +95,8 @@ Developed and checked against DSH `0.2.2-rc.5` in an isolated profile:
   otherwise `process.argv[1]` (the dsh CLI entry). `$DSH_INSTALL_DIR` is set for
   the Harness's child processes but not always for the process that booted a web
   profile, so both are tried.
-- Scoring follows fzf's `path` scheme on the full workspace-relative path, with
-  an extra boost for exact/prefix basename hits and a small directory bonus.
-  Results are a superset of the shipped provider's visible candidates, not an
-  identical order.
+- The first bare query of a session pays the ripgrep enumeration cost; cached
+  keystrokes are much cheaper. `maxEntries` bounds the enumerated set.
 
 ## License
 

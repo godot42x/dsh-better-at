@@ -2,10 +2,11 @@
  * Host `ctx.fileReferences` provider for `@file` completion.
  *
  * Bare queries: packaged ripgrep enumerates the workspace under the hidden /
- * gitignore / exclusion switches, then an fzf-v2 (Smith-Waterman, affine gaps)
- * scorer ranks the whole path set. Empty and directory-scoped queries use
- * `workspaceFiles.list` for live directory state. Selected values stay ordinary
- * prompt text: the index carries paths only.
+ * gitignore / exclusion switches, then the shipped provider's ranking rules
+ * rank it verbatim. Empty and directory-scoped queries use `workspaceFiles.list`
+ * for live directory state, also with the shipped ranking. Only the candidate
+ * source differs from `dsh-file-reference-local`: dot paths can participate and
+ * `.gitignore` controls which paths exist. Selected values stay prompt text.
  */
 import { createRequire } from 'node:module'
 import { resolve as resolvePath } from 'node:path'
@@ -88,11 +89,12 @@ export function apply(ctx, rawConfig = {}) {
       const fragment = slash < 0 ? '' : query.slice(slash + 1)
       return await listDirectory(files, scope, directory, fragment, excluded, config.maxResults, signal)
     }
+    const includeHidden = flag(config.includeHiddenPaths, true)
     let entries
     try {
       entries = await enumerateFor(agent, cwd, {
         excludedPaths: config.excludedPaths,
-        includeHidden: flag(config.includeHiddenPaths, true),
+        includeHidden,
         respectGitignore: flag(config.respectGitignore, true),
         maxEntries: config.maxEntries,
       }, signal)
@@ -102,7 +104,12 @@ export function apply(ctx, rawConfig = {}) {
       return []
     }
     signal.throwIfAborted()
-    return rankFuzzy(entries, query, config.maxResults)
+    // Shipped `visibleForGlobalQuery`: with hidden paths off, a bare query only
+    // sees hidden segments when it explicitly names one.
+    const visible = includeHidden || query.startsWith('.') || query.includes('/.')
+      ? entries
+      : entries.filter(entry => !entry.path.split('/').some(segment => segment.startsWith('.')))
+    return rank(visible, query, config.maxResults)
   }
 
   ctx.provide('fileReferences', { list })
@@ -197,112 +204,8 @@ async function enumerate(ctx, cwd, options, signal) {
   return [...entries.values()]
 }
 
-// fzf FuzzyMatchV2 / nucleo scoring constants, path scheme.
-const SCORE_MATCH = 16
-const GAP_START = -3
-const GAP_EXTENSION = -1
-const BONUS_BOUNDARY = 8
-const BONUS_BOUNDARY_WHITE = 8
-const BONUS_BOUNDARY_DELIMITER = 9
-const BONUS_NON_WORD = 8
-const BONUS_CAMEL = 7
-const BONUS_CONSECUTIVE = 4
-const FIRST_CHAR_MULTIPLIER = 2
 
-const WHITE = 0, NON_WORD = 1, DELIMITER = 2, LOWER = 3, UPPER = 4, LETTER = 5, NUMBER = 6
-
-function charClass(ch) {
-  const code = ch.codePointAt(0)
-  if (code >= 97 && code <= 122) return LOWER
-  if (code >= 65 && code <= 90) return UPPER
-  if (code >= 48 && code <= 57) return NUMBER
-  if ('/:,;|'.includes(ch)) return DELIMITER
-  if (ch === ' ' || ch === '\t' || ch === '\n') return WHITE
-  if (/\p{L}/u.test(ch)) return LETTER
-  return NON_WORD
-}
-
-function bonusFor(prev, current) {
-  if (current >= NON_WORD) {
-    if (prev === WHITE) return BONUS_BOUNDARY_WHITE
-    if (prev === DELIMITER) return BONUS_BOUNDARY_DELIMITER
-    if (prev === NON_WORD) return BONUS_BOUNDARY
-  }
-  if ((prev === LOWER && current === UPPER) || (prev !== NUMBER && current === NUMBER)) return BONUS_CAMEL
-  if (current === NON_WORD || current === DELIMITER) return BONUS_NON_WORD
-  if (current === WHITE) return BONUS_BOUNDARY_WHITE
-  return 0
-}
-
-/**
- * Modified Smith-Waterman score of one path against the pattern, or undefined
- * when the pattern is not a subsequence. Local alignment with affine gaps,
- * boundary / camelCase / consecutive bonuses and a first-character multiplier.
- */
-function fuzzyScore(text, pattern) {
-  const m = pattern.length, n = text.length
-  if (m === 0) return 0
-  if (m > n || m > 64) return undefined
-  const lower = text.toLowerCase()
-  let cursor = 0
-  for (const ch of pattern) {
-    cursor = lower.indexOf(ch, cursor)
-    if (cursor < 0) return undefined
-    cursor += 1
-  }
-  const bonus = new Int16Array(n)
-  let prev = DELIMITER
-  for (let j = 0; j < n; j += 1) {
-    const current = charClass(text[j])
-    bonus[j] = j === 0 ? BONUS_BOUNDARY_WHITE : bonusFor(prev, current)
-    prev = current
-  }
-  let H = new Int16Array(n), C = new Int16Array(n)
-  let inGap = false
-  for (let j = 0; j < n; j += 1) {
-    if (lower[j] === pattern[0]) {
-      H[j] = SCORE_MATCH + bonus[j] * FIRST_CHAR_MULTIPLIER
-      C[j] = 1
-      inGap = false
-    } else {
-      H[j] = Math.max((j > 0 ? H[j - 1] : 0) + (inGap ? GAP_EXTENSION : GAP_START), 0)
-      C[j] = 0
-      inGap = true
-    }
-  }
-  for (let i = 1; i < m; i += 1) {
-    const nextH = new Int16Array(n), nextC = new Int16Array(n)
-    inGap = false
-    for (let j = 0; j < n; j += 1) {
-      const left = j > 0 ? nextH[j - 1] : 0
-      const s2 = left + (inGap ? GAP_EXTENSION : GAP_START)
-      let s1 = -Infinity, consecutive = 0
-      if (lower[j] === pattern[i]) {
-        s1 = (j > 0 ? H[j - 1] : 0) + SCORE_MATCH
-        const b0 = bonus[j]
-        let b = b0
-        consecutive = (j > 0 ? C[j - 1] : 0) + 1
-        if (consecutive > 1) {
-          const firstBonus = bonus[j - consecutive + 1] ?? 0
-          if (b >= BONUS_BOUNDARY && b > firstBonus) consecutive = 1
-          else b = Math.max(b, BONUS_CONSECUTIVE, firstBonus)
-        }
-        if (s1 + b < s2) { s1 += b0; consecutive = 0 }
-        else s1 += b
-      }
-      nextC[j] = consecutive
-      inGap = s1 < s2
-      nextH[j] = Math.max(s1, s2, 0)
-    }
-    H = nextH
-    C = nextC
-  }
-  let best = 0
-  for (let j = 0; j < n; j += 1) if (H[j] > best) best = H[j]
-  return best > 0 ? best : undefined
-}
-
-/** Directory-scoped queries keep the shipped provider's deterministic ranking. */
+/** `WorkspaceFileSearch.rankCandidates`, verbatim from the shipped provider. */
 function rank(candidates, query, limit) {
   const ranked = []
   for (const candidate of candidates) {
@@ -337,28 +240,6 @@ function subsequenceRank(candidate, query) {
   return 300 + Math.max(0, 100 - gap) + directoryBonus
 }
 
-/** Rank the full enumerated set by fuzzy alignment, then path-shape tiebreaks. */
-function rankFuzzy(candidates, query, limit) {
-  const needle = query.toLowerCase()
-  const ranked = []
-  for (const candidate of candidates) {
-    const base = fuzzyScore(candidate.path, needle)
-    if (base === undefined) continue
-    const name = candidate.path.slice(candidate.path.lastIndexOf('/') + 1).toLowerCase()
-    let score = base
-    if (name === needle) score += 80
-    else if (name.startsWith(needle)) score += 40
-    if (candidate.kind === 'directory') score += 12
-    score -= candidate.path.split('/').length
-    ranked.push({ candidate, score })
-  }
-  ranked.sort((left, right) =>
-    right.score - left.score
-    || kindRank(left.candidate.kind) - kindRank(right.candidate.kind)
-    || left.candidate.path.length - right.candidate.path.length
-    || compareText(left.candidate.path, right.candidate.path))
-  return ranked.slice(0, limit).map(entry => entry.candidate)
-}
 
 function kindRank(kind) {
   return kind === 'directory' ? 0 : 1
